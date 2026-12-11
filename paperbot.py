@@ -19,7 +19,8 @@ import xml.etree.ElementTree as ET
 from research import TZ, PROMPT, ResourceReader, reading_fields, is_research_resource
 from backfill import recover
 from relevance import screen_all, current as relevance_current, latest_key
-from releases import release_date, eligible, today
+from releases import release_date, eligible, readable, today
+from catchup import recover_missed
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = json.loads((ROOT / "config.json").read_text())
@@ -176,9 +177,9 @@ def reading_plan(records, ledger, day, model, limit):
     """Freeze daily top ten before excluding cached notes; share all entry points."""
     cap = min(10, CONFIG['max_readings'])
     if ledger.get('date') != day:
-        candidates = [p for p in records if eligible(p, day) and
+        candidates = [p for p in records if readable(p, day) and not (p.get('catchup') and p.get('note')) and
                       relevance_current(p, model) and p['relevance']['score'] == 3]
-        candidates.sort(key=lambda p: (score(p.get('metrics') or {})['lower'],
+        candidates.sort(key=lambda p: (eligible(p, day), score(p.get('metrics') or {})['lower'],
                                        latest_key(p), p['id']), reverse=True)
         ledger = {'date': day, 'selected_ids': [p['id'] for p in candidates[:cap]],
                   'attempted_ids': []}
@@ -194,7 +195,7 @@ def reading_plan(records, ledger, day, model, limit):
     remaining = max(0, cap - len(used))
     by_id = {p['id']: p for p in records}
     pending = [pid for pid in ledger['selected_ids'] if pid in by_id and pid not in used
-               and not by_id[pid].get('note') and eligible(by_id[pid], day)]
+               and not by_id[pid].get('note') and readable(by_id[pid], day)]
     return ledger, pending[:min(limit, remaining)], len(used)
 
 
@@ -211,7 +212,7 @@ def build():
         if not relevance_current(record,model) or record['relevance']['score']<2: continue
         record['priority']=record['relevance']['score']
         record['resources']=[r for r in record.get('resources',[]) if is_research_resource(r['url'])]
-        paper = {field: record.get(field) for field in ("id", "title", "abstract", "authors", "date", "date_label", "topics", "url", "metrics", "note", "version", "announcement_type", "announcement_date", "resources", "priority", "published_at", "updated_at", "release_date")}
+        paper = {field: record.get(field) for field in ("id", "title", "abstract", "authors", "date", "date_label", "topics", "url", "metrics", "note", "version", "announcement_type", "announcement_date", "resources", "priority", "published_at", "updated_at", "release_date", "catchup")}
         paper['relevance']={k:record['relevance'][k] for k in ('score','reason','topics','model','basis')}
         paper['topics']=paper['relevance']['topics']
         paper['latest_key']=latest_key(record)
@@ -262,6 +263,13 @@ def main():
                 if args.command=='backfill': raise SystemExit(1)
         if args.command in ("collect", "update"):
             print("Collected %d matching papers" % collect())
+        if args.command == 'update':
+            try:
+                recover_missed(ROOT, fetch, save)
+                (ROOT/'state/catchup-error.json').unlink(missing_ok=True)
+            except Exception as error:
+                save(ROOT/'state/catchup-error.json', {'error_type':type(error).__name__})
+                print('Catch-up pending; checkpoint retained', flush=True)
         if args.command in ('screen','analyze','update'):
             screen_all(ROOT,CONFIG,fetch,save)
         if args.command in ("analyze", "update"):

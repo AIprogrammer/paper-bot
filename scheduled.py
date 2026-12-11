@@ -11,7 +11,7 @@ import sys
 from paperbot import ROOT, CONFIG, fetch, save
 from research import TZ
 from releases import eligible
-POLICY='today-new-v1'
+POLICY='today-plus-checkpointed-catchup-v1'
 
 def successful_day(state):
     return state.get('last_success_date') if state.get('release_policy')==POLICY and state.get('status')=='complete' else None
@@ -68,6 +68,8 @@ def main():
             if completed.returncode: raise RuntimeError('Daily pipeline failed; see private scheduler log')
             if load(ROOT/'state/last-screening.json').get('failed',0) or load(ROOT/'state/last-analysis.json').get('failed',0):
                 raise RuntimeError('Partial model failure; retry pending entries')
+            if (ROOT/'state/catchup-error.json').exists() or not load(ROOT/'state/catchup.json').get('complete'):
+                raise RuntimeError('Catch-up incomplete; resume next check')
             collection=load(ROOT/'data/status.json')
             if not collection.get('release_ready') or collection.get('release_date')!=dt.datetime.now(TZ).date().isoformat():
                 raise RuntimeError('Today announcement is not available; do not substitute old papers')

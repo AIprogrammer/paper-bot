@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 from email.utils import parsedate_to_datetime
-from releases import eligible
+from releases import eligible, readable
 
 TOPICS=['机器人操作','动作条件世界模型','动作跟随','反事实评估','布料操作']
 PROMPT='''依据每篇论文的完整标题和摘要，独立判断其与用户研究的实际关系，不以关键词出现次数判断。
@@ -60,18 +60,23 @@ def screen_batch(papers,fetch,save,root,model):
 def screen_all(root,config,fetch,save):
     model=os.environ.get('OPENAI_MODEL',config['relevance_model'])
     records=[(p,json.loads(p.read_text())) for p in (root/'data/papers').glob('*.json')]
-    pending=[pair for pair in records if eligible(pair[1]) and not current(pair[1],model)]
-    pending.sort(key=lambda pair:latest_key(pair[1]),reverse=True)
+    pending=[pair for pair in records if readable(pair[1]) and not current(pair[1],model)]
+    pending.sort(key=lambda pair:(eligible(pair[1]),latest_key(pair[1])),reverse=True)
     today=dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
     used_today=0
     for _,p in records:
-        if not eligible(p): continue
         result=p.get('relevance') or {}
         try:
             if dt.datetime.fromisoformat(result['screened_at']).astimezone(dt.timezone(dt.timedelta(hours=8))).date()==today:
                 used_today+=1
         except (KeyError,ValueError): pass
-    selected=pending[:max(0,config['max_screenings']-used_today)]
+    available=max(0,config['max_screenings']-used_today)
+    fresh=[pair for pair in pending if eligible(pair[1])]
+    recovered=[pair for pair in pending if not eligible(pair[1])]
+    # Reserve part of screening capacity so busy RSS days cannot starve recovery.
+    recovery_slots=min(len(recovered),max(1,available//5)) if available else 0
+    selected=fresh[:available-recovery_slots]
+    selected+=recovered[:available-len(selected)]
     completed=failed=0
     for offset in range(0,len(selected),config['screening_batch_size']):
         batch=selected[offset:offset+config['screening_batch_size']]
