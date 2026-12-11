@@ -1,0 +1,11 @@
+{
+  "title": "Physical Intelligence Papers",
+  "research_focus": "机器人操作中的动作条件世界模型；优先动作跟随、反事实评估、布料抓放与折叠。区别视觉质量、动作响应、物体物理变化与闭环任务成功率。",
+  "max_candidates": 1500,
+  "relevance_model": "gpt-6.1-terra",
+  "max_screenings": 300,
+  "screening_batch_size": 20,
+  "max_readings": 10,
+  "max_source_characters": 90000,
+  "max_output_tokens": 6000
+}
