@@ -42,7 +42,7 @@ def publish(dry_run=False):
         git('init','-q',cwd=target)
         git('symbolic-ref','HEAD','refs/heads/gh-pages',cwd=target)
         git('config','user.name','Paper Bot',cwd=target)
-        git('config','user.email','paper-bot@users.noreply.github.com',cwd=target)
+        git('config','user.email','paper-bot@automation.invalid',cwd=target)
         git('add','--all',cwd=target)
         git('commit','-qm','Publish current paper digest',cwd=target)
         old=git('ls-remote',REMOTE,'refs/heads/gh-pages',cwd=target).split()

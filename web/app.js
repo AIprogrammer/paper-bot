@@ -38,6 +38,7 @@ function render() {
   const id = route.get("paper");
   const popular = route.get("view") === "popular";
   const archive = route.get('view') === 'archive';
+  const catchup = route.get('view') === 'catchup';
   const readings = !route.get('view') || route.get('view') === 'readings' || archive;
   const submitting = route.get("view") === "submit";
   byId("submit").hidden = !submitting;
@@ -45,7 +46,7 @@ function render() {
   byId("detail").hidden = !id;
   byId("sort").disabled = popular;
   document.querySelector(".intro").hidden = Boolean(id) || submitting;
-  document.querySelector(".intro h1").textContent = archive ? '历史解读' : popular ? "Popular Papers" : readings ? '今日首发 · 中文解读' : "今日首发 · 相关论文";
+  document.querySelector(".intro h1").textContent = catchup ? '漏日补更' : archive ? '历史解读' : popular ? "Popular Papers" : readings ? '今日首发 · 中文解读' : "今日首发 · 相关论文";
   byId('scope').disabled = false;
   if (submitting) return;
   if (id) {
@@ -80,7 +81,7 @@ function render() {
   const topic = byId("topic").value;
   const since = byId("since").value;
   const mode = popular ? "votes" : byId("sort").value;
-  const visible = papers.filter(paper => (archive || popular || (paper.release_date===releaseToday() && paper.announcement_type==='new' && paper.version==='v1')) && (!readings || paper.note) && (byId('scope').value==='all' || paper.relevance?.score===3) && (!popular || (paper.community_votes || 0) > 0) && (!topic || paper.topics.includes(topic)) && (!since || paper.date >= since) && (paper.title + paper.authors + paper.abstract).toLowerCase().includes(query));
+  const visible = papers.filter(paper => (catchup ? paper.catchup : archive || popular || (paper.release_date===releaseToday() && paper.announcement_type==='new' && paper.version==='v1')) && (!readings || paper.note) && (byId('scope').value==='all' || paper.relevance?.score===3) && (!popular || (paper.community_votes || 0) > 0) && (!topic || paper.topics.includes(topic)) && (!since || paper.date >= since) && (paper.title + paper.authors + paper.abstract).toLowerCase().includes(query));
   visible.sort((a,b) => {
     if (mode === "votes") return (b.community_votes || 0) - (a.community_votes || 0) || b.date.localeCompare(a.date);
     if(mode === "date") return b.id.localeCompare(a.id);
@@ -93,6 +94,7 @@ function render() {
   if (popular && !visible.length) byId("status").textContent = community
     ? "当前筛选范围内暂无获得社区点赞的论文。"
     : "共享点赞服务尚未配置，暂无社区排名。";
+  if (catchup) byId('status').textContent=visible.length+' 篇补更论文 · 按首次提交检索，公告日期未核实；不计入今日首发';
   byId("papers").replaceChildren();
   for (const paper of visible) {
     const row = element("article", undefined, "paper");

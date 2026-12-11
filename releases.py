@@ -15,3 +15,6 @@ def today():
 
 def eligible(paper, day=None):
     return paper.get('release_date')==(day or today()) and paper.get('announcement_type')=='new' and paper.get('version')=='v1'
+
+def readable(paper, day=None):
+    return eligible(paper, day) or (paper.get('catchup') is True and paper.get('version')=='v1')
