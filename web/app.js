@@ -84,7 +84,7 @@ function render() {
   const visible = papers.filter(paper => (catchup ? paper.catchup : archive || popular || (paper.release_date===releaseToday() && paper.announcement_type==='new' && paper.version==='v1')) && (!readings || paper.note) && (byId('scope').value==='all' || paper.relevance?.score===3) && (!popular || (paper.community_votes || 0) > 0) && (!topic || paper.topics.includes(topic)) && (!since || paper.date >= since) && (paper.title + paper.authors + paper.abstract).toLowerCase().includes(query));
   visible.sort((a,b) => {
     if (mode === "votes") return (b.community_votes || 0) - (a.community_votes || 0) || b.date.localeCompare(a.date);
-    if(mode === "date") return b.id.localeCompare(a.id);
+    if(mode === "date") return b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
     const value = paper => mode === "score" ? paper.score.lower : (paper.metrics[mode] ?? -1);
     return value(b)-value(a) || b.date.localeCompare(a.date);
   });
@@ -94,7 +94,7 @@ function render() {
   if (popular && !visible.length) byId("status").textContent = community
     ? "当前筛选范围内暂无获得社区点赞的论文。"
     : "共享点赞服务尚未配置，暂无社区排名。";
-  if (catchup) byId('status').textContent=visible.length+' 篇补更论文 · 按首次提交检索，公告日期未核实；不计入今日首发';
+  if (catchup) byId('status').textContent=visible.length+' 篇补更论文 · 优先显示原公告日期，缺失时标注首次提交日期';
   byId("papers").replaceChildren();
   for (const paper of visible) {
     const row = element("article", undefined, "paper");

@@ -28,7 +28,12 @@ def publish(dry_run=False):
     data.pop('status',None)
     digest=hashlib.sha256(json.dumps(data,sort_keys=True).encode())
     for name in required:
-        if name!='papers.json': digest.update((dist/name).read_bytes())
+        if name=='papers.json': continue
+        payload=(dist/name).read_bytes()
+        if name=='latest-report.md':
+            # A new date in the report heading alone is not a content update.
+            payload=payload.partition(b'\\n')[2]
+        digest.update(payload)
     checksum=digest.hexdigest()
     if dry_run:
         print('Public artifact validation passed: %d files; no push performed' % len(required))

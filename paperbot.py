@@ -75,13 +75,13 @@ def collect():
         kind=item.findtext('{http://arxiv.org/schemas/atom}announce_type') or (announcement.group(1) if announcement else 'unknown')
         stamp=item.findtext('pubDate') or feed_stamp
         day=release_date(stamp)
-        if kind!='new' or version!='v1' or day!=today(): continue
+        if kind!='new' or version!='v1' or not day or day>today(): continue
         record = dict(previous)
         record.update({
             "id": paper_id, "title": title, "abstract": abstract.strip(),
             "authors": item.findtext("{http://purl.org/dc/elements/1.1/}creator", ""),
             "date": previous.get("date", dt.datetime.now(TZ).date().isoformat()),
-            "version": version, "announcement_type": kind, "release_date":day,
+            "catchup": False, "version": version, "announcement_type": kind, "release_date":day,
             "announcement_date": item.findtext('pubDate') or feed.findtext('.//channel/pubDate') or feed.findtext('.//channel/lastBuildDate'),
             "priority": priority,
             "date_label": "首次收录", "topics": topics,
@@ -173,6 +173,13 @@ def score(metrics):
     return {"lower": round(total * 100, 1), "upper": round((total + 1 - coverage) * 100, 1), "coverage": round(coverage * 100)}
 
 
+def missed(row, day):
+    return bool(row.get('release_date') and row['release_date'] < day
+                and eligible(row, row['release_date']) and not row.get('catchup')
+                and not row.get('note') and (not row.get('relevance') or row.get('reading_queued')
+                or row.get('screening_incomplete')))
+
+
 def reading_plan(records, ledger, day, model, limit):
     """Freeze daily top ten before excluding cached notes; share all entry points."""
     cap = min(10, CONFIG['max_readings'])
@@ -213,6 +220,10 @@ def build():
         record['priority']=record['relevance']['score']
         record['resources']=[r for r in record.get('resources',[]) if is_research_resource(r['url'])]
         paper = {field: record.get(field) for field in ("id", "title", "abstract", "authors", "date", "date_label", "topics", "url", "metrics", "note", "version", "announcement_type", "announcement_date", "resources", "priority", "published_at", "updated_at", "release_date", "catchup")}
+        if record.get('release_date'):
+            paper.update(date=record['release_date'], date_label='首发公告')
+        elif record.get('catchup') and record.get('published_at'):
+            paper.update(date=record['published_at'][:10], date_label='首次提交 (UTC)')
         paper['relevance']={k:record['relevance'][k] for k in ('score','reason','topics','model','basis')}
         paper['topics']=paper['relevance']['topics']
         paper['latest_key']=latest_key(record)
@@ -222,7 +233,8 @@ def build():
     destination = ROOT / "dist"
     destination.mkdir(exist_ok=True)
     for path in (ROOT / "web").iterdir():
-        shutil.copy2(str(path), str(destination / path.name))
+        if path.is_file() and not path.name.startswith('.'):
+            shutil.copy2(str(path), str(destination / path.name))
     status_path = ROOT / 'data/status.json'
     status = json.loads(status_path.read_text()) if status_path.exists() else {}
     status.update(today_candidates=daily_candidates,screened_today=screened_today)
@@ -244,7 +256,7 @@ def build():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("collect", "screen", "analyze", "build", "update", "backfill"))
+    parser.add_argument("command", choices=("collect", "screen", "analyze", "build", "update", "backfill", "recover"))
     parser.add_argument('--limit', type=int, default=CONFIG['max_readings'])
     args = parser.parse_args()
     if not 0 <= args.limit <= CONFIG['max_readings']:
@@ -263,15 +275,25 @@ def main():
                 if args.command=='backfill': raise SystemExit(1)
         if args.command in ("collect", "update"):
             print("Collected %d matching papers" % collect())
-        if args.command == 'update':
+        if args.command in ('recover', 'update'):
             try:
                 recover_missed(ROOT, fetch, save)
                 (ROOT/'state/catchup-error.json').unlink(missing_ok=True)
             except Exception as error:
                 save(ROOT/'state/catchup-error.json', {'error_type':type(error).__name__})
                 print('Catch-up pending; checkpoint retained', flush=True)
+                if args.command == 'recover': raise SystemExit(75)
         if args.command in ('screen','analyze','update'):
-            screen_all(ROOT,CONFIG,fetch,save)
+            # Keep yesterday's unscreened RSS entries in the queue, with their original date.
+            for path in (ROOT/'data/papers').glob('*.json'):
+                row = json.loads(path.read_text())
+                if missed(row, today()):
+                    row['catchup'] = True
+                    save(path, row)
+            screening = screen_all(ROOT,CONFIG,fetch,save)
+            if screening['failed']:
+                if args.command == 'update': build()
+                raise SystemExit(75)
         if args.command in ("analyze", "update"):
             records = []
             paths = {}
@@ -284,13 +306,23 @@ def main():
             ledger, pending, used = reading_plan(records, ledger, today(),
                 os.environ.get('OPENAI_MODEL', CONFIG['relevance_model']), args.limit)
             # Wait for a nonempty screened candidate set before freezing today's list.
-            if ledger['selected_ids']: save(ledger_path, ledger)
-            failures = 0
+            if ledger['selected_ids']:
+                save(ledger_path, ledger)
+                for record in records:
+                    if eligible(record) and record.get('screening_incomplete'):
+                        record.pop('screening_incomplete')
+                        save(paths[record['id']], record)
+                for pid in pending:
+                    queued = json.loads(paths[pid].read_text())
+                    queued['reading_queued'] = True
+                    save(paths[pid], queued)
+            failures = attempts = 0
             for pid in pending:
                 if today() != ledger['date']: break
                 path = paths[pid]
                 paper = json.loads(path.read_text())
                 # Reserve before any request: crashes/failures cannot spend twice.
+                attempts += 1
                 ledger['attempted_ids'].append(pid)
                 save(ledger_path, ledger)
                 try:
@@ -299,8 +331,9 @@ def main():
                     print('Read ' + paper['id'], flush=True)
                 except Exception as error:
                     failures += 1
+                    if isinstance(error, (urllib.error.URLError, TimeoutError)): break
                     print("Reading pending for %s (%s)" % (paper["id"], str(error) if isinstance(error,RuntimeError) else type(error).__name__), flush=True)
-            save(ROOT / 'state/last-analysis.json', {'failed':failures,'attempted':len(pending),
+            save(ROOT / 'state/last-analysis.json', {'failed':failures,'attempted':attempts,
                  'daily_used_before_run':used,'selected_ids':ledger['selected_ids'],
                  'policy':'today-top10-score','failure_retry':'disabled for token budget'})
         if args.command in ("build", "update"):

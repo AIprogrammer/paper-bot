@@ -79,6 +79,9 @@ def screen_all(root,config,fetch,save):
     selected+=recovered[:available-len(selected)]
     completed=failed=0
     for offset in range(0,len(selected),config['screening_batch_size']):
+        if dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()!=today:
+            failed+=1
+            break
         batch=selected[offset:offset+config['screening_batch_size']]
         try:
             rows=screen_batch([p for _,p in batch],fetch,save,root,model)
@@ -86,12 +89,17 @@ def screen_all(root,config,fetch,save):
             for path,p in batch:
                 result=results[p['id']]
                 p['relevance']={**result,'model':model,'input_hash':fingerprint(p,model),'screened_at':dt.datetime.now(dt.timezone.utc).isoformat(),'basis':'标题与摘要；非全文评审'}
+                if eligible(p) and result['score']==3:
+                    p['screening_incomplete']=True
+                if p.get('catchup') or not eligible(p):
+                    p['catchup']=True
                 save(path,p)
             completed+=len(batch)
             print('Screened %d/%d abstracts' % (completed,len(selected)),flush=True)
         except Exception as error:
             failed+=len(batch)
             print('Screening batch pending (%s)' % (str(error) if isinstance(error,RuntimeError) else type(error).__name__),flush=True)
+            break
     status={'completed':completed,'failed':failed,'pending':len(pending)-completed,'model':model,'at':dt.datetime.now(dt.timezone.utc).isoformat()}
     save(root/'state/last-screening.json',status)
     return status
