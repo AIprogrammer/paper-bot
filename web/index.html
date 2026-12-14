@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Paper Bot · Physical Intelligence</title><link rel="stylesheet" href="./style.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Paper Bot · Physical Intelligence</title><link rel="stylesheet" href="./style.css?v=10"></head>
 <body>
-<header><a class="brand" href="./">Paper Bot</a><nav aria-label="主导航"><a href="#">今日解读</a><a href="#view=papers">相关论文</a><a href="#view=catchup">补更</a><a href="#view=archive">历史解读</a><a href="#view=popular">Popular</a><a href="#view=submit">推荐论文</a><a href="https://github.com/AIprogrammer/paper-bot">GitHub ↗</a><a href="https://aiprogrammer.github.io/">Jiahang Wang ↗</a><button id="theme" type="button" aria-label="切换深浅色">◐</button></nav></header>
+<header><a class="brand" href="./">Paper Bot</a><nav aria-label="主导航"><a data-view="papers" href="#view=papers">今日论文</a><a data-view="readings" href="#view=readings">今日解读</a><a data-view="history" href="#view=history">历史论文</a><a data-view="archive" href="#view=archive">历史解读</a><a href="https://github.com/AIprogrammer/paper-bot">GitHub ↗</a><a href="https://aiprogrammer.github.io/">Jiahang Wang ↗</a><button id="theme" type="button" aria-label="切换深浅色">◐</button></nav></header>
 <main>
 <section class="intro"><h1>Physical Intelligence</h1><p>Robotics, world models & physical alignment.</p></section>
 <section id="library">
@@ -10,12 +10,14 @@
 <label>搜索论文<input id="search" type="search" placeholder="标题、作者或关键词"></label>
 <label>研究主题<select id="topic"><option value="">全部主题</option><option>机器人操作</option><option>动作条件世界模型</option><option>动作跟随</option><option>反事实评估</option><option>布料操作</option></select></label>
 <label>起始日期<input id="since" type="date"></label>
+<label>结束日期<input id="until" type="date"></label>
 <label>排序<select id="sort"><option value="research">研究匹配优先</option><option value="date">最新首发优先</option><option value="score">关注度下界</option><option value="citations">引用数</option><option value="github">GitHub stars</option></select></label>
+<button type="button" id="reset">重置筛选</button>
 </form>
 <p id="status" role="status">正在读取论文…</p><div id="papers"></div>
 </section>
 <article id="detail" hidden></article>
 <section id="submit" hidden><h1>推荐一篇论文</h1><p>提交 arXiv 链接和推荐理由，经核实后加入阅读库。</p><form id="submission"><label>arXiv 链接<input id="paper-url" type="url" placeholder="https://arxiv.org/abs/2612.12345" required></label><label>推荐理由<textarea id="reason" rows="4" maxlength="2000" required></textarea></label><button type="submit">保存投稿草稿</button></form><p id="submission-status" role="status">当前可保存本机草稿。公共投稿服务待接入。</p></section>
-<footer>原文证据优先 · AI 解读附来源<br>关注度使用点赞、stars 和引用的对数归一化。未知指标显示区间。</footer>
-</main><script src="./app.js?v=9" defer></script>
+<footer><a href="#view=popular">Popular</a> · <a href="#view=submit">推荐论文</a><br>原文证据优先 · AI 解读附来源<br>关注度使用点赞、stars 和引用的对数归一化。未知指标显示区间。</footer>
+</main><script src="./app.js?v=10" defer></script>
 </body></html>
