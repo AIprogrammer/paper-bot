@@ -180,14 +180,42 @@ def missed(row, day):
                 or row.get('screening_incomplete')))
 
 
+def research_value(p):
+    result = p['relevance']
+    if 'research_value' in result:
+        return result['research_value']
+    # Previously screened papers have semantic tags but no detailed rubric.
+    topics = set(result.get('topics', []))
+    return 45 + sum(weight for topic, weight in (
+        ('动作条件世界模型', 15), ('动作跟随', 7), ('反事实评估', 8), ('布料操作', 10)
+    ) if topic in topics)
+
+
+def rank_key(p):
+    return (research_value(p), score(p.get('metrics') or {})['lower'], latest_key(p))
+
+
+def admitted(records, model):
+    groups = {}
+    for p in records:
+        if not relevance_current(p, model) or p['relevance']['score'] != 3:
+            continue
+        date = p.get('release_date') or (p.get('published_at') or '')[:10] or p.get('date')
+        groups.setdefault(date, []).append(p)
+    for group in groups.values():
+        yield from sorted(group, key=rank_key, reverse=True)[:50]
+
+
 def reading_plan(records, ledger, day, model, limit):
     """Freeze daily top ten before excluding cached notes; share all entry points."""
     cap = min(10, CONFIG['max_readings'])
     if ledger.get('date') != day:
-        candidates = [p for p in records if readable(p, day) and not (p.get('catchup') and p.get('note')) and
-                      relevance_current(p, model) and p['relevance']['score'] == 3]
-        candidates.sort(key=lambda p: (eligible(p, day), score(p.get('metrics') or {})['lower'],
-                                       latest_key(p), p['id']), reverse=True)
+        candidates = [p for p in admitted(records, model) if readable(p, day)
+                      and not (p.get('catchup') and p.get('note')) and research_value(p)>=45]
+        candidates.sort(key=lambda p: (eligible(p, day), rank_key(p)), reverse=True)
+        # Up to five strong matches, then expand only for outstanding papers.
+        candidates = [p for i,p in enumerate(candidates)
+                      if i < 5 or research_value(p)>=55 or 'research_value' not in p['relevance']]
         ledger = {'date': day, 'selected_ids': [p['id'] for p in candidates[:cap]],
                   'attempted_ids': []}
     # Include readings created before this policy, even if outside the new top ten.
@@ -208,7 +236,9 @@ def reading_plan(records, ledger, day, model, limit):
 
 def build():
     papers = []
+    records = []
     daily_candidates=screened_today=0
+    model=os.environ.get('OPENAI_MODEL',CONFIG['relevance_model'])
     for path in sorted((ROOT / "data/papers").glob("*.json")):
         record = json.loads(path.read_text())
         # Explicit public fields prevent private runtime settings reaching the site.
@@ -216,7 +246,8 @@ def build():
         if eligible(record):
             daily_candidates+=1
             screened_today+=int(relevance_current(record,model))
-        if not relevance_current(record,model) or record['relevance']['score']<2: continue
+        records.append(record)
+    for record in admitted(records, model):
         record['priority']=record['relevance']['score']
         record['resources']=[r for r in record.get('resources',[]) if is_research_resource(r['url'])]
         paper = {field: record.get(field) for field in ("id", "title", "abstract", "authors", "date", "date_label", "topics", "url", "metrics", "note", "version", "announcement_type", "announcement_date", "resources", "priority", "published_at", "updated_at", "release_date", "catchup")}
@@ -226,6 +257,8 @@ def build():
             paper.update(date=record['published_at'][:10], date_label='首次提交 (UTC)')
         paper['relevance']={k:record['relevance'][k] for k in ('score','reason','topics','model','basis')}
         paper['topics']=paper['relevance']['topics']
+        paper['research_value']=research_value(record)
+        paper['estimated_value']='research_value' not in record['relevance']
         paper['latest_key']=latest_key(record)
         paper["score"] = score(paper["metrics"] or {})
         paper['focus_reason'] = paper['relevance']['reason'] if paper['relevance']['score']==3 else ''
@@ -241,7 +274,7 @@ def build():
     save(destination / "papers.json", {"papers": papers, "status": status, "built_at": dt.datetime.now(dt.timezone.utc).isoformat()})
     daily_papers=[p for p in papers if eligible(p)]
     report = ['# 论文日报 · ' + dt.datetime.now(TZ).date().isoformat(), '', '覆盖：' + status.get('coverage','未知') + '；时区 Asia/Shanghai。', '', '当天相关首发 %d 篇，高相关中文解读 %d 篇。' % (len(daily_papers), sum(bool(p['note']) and p['relevance']['score']==3 for p in daily_papers)), '']
-    for p in sorted(papers, key=latest_key, reverse=True):
+    for p in sorted(papers, key=lambda p: (p['research_value'],p['score']['lower'],p['id']), reverse=True):
         if not p['note'] or p['relevance']['score']!=3 or not eligible(p): continue
         report += ['## ' + p['title'], p['url'], '']
         for k,v in p['note'].items():

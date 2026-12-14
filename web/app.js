@@ -47,7 +47,7 @@ function render() {
   byId("sort").disabled = popular;
   document.querySelector(".intro").hidden = Boolean(id) || submitting;
   document.querySelector(".intro h1").textContent = catchup ? '漏日补更' : archive ? '历史解读' : popular ? "Popular Papers" : readings ? '今日首发 · 中文解读' : "今日首发 · 相关论文";
-  byId('scope').disabled = false;
+
   if (submitting) return;
   if (id) {
     const box = byId("detail");
@@ -81,8 +81,9 @@ function render() {
   const topic = byId("topic").value;
   const since = byId("since").value;
   const mode = popular ? "votes" : byId("sort").value;
-  const visible = papers.filter(paper => (catchup ? paper.catchup : archive || popular || (paper.release_date===releaseToday() && paper.announcement_type==='new' && paper.version==='v1')) && (!readings || paper.note) && (byId('scope').value==='all' || paper.relevance?.score===3) && (!popular || (paper.community_votes || 0) > 0) && (!topic || paper.topics.includes(topic)) && (!since || paper.date >= since) && (paper.title + paper.authors + paper.abstract).toLowerCase().includes(query));
+  const visible = papers.filter(paper => (catchup ? paper.catchup : archive || popular || (paper.release_date===releaseToday() && paper.announcement_type==='new' && paper.version==='v1')) && (!readings || paper.note) && (!popular || (paper.community_votes || 0) > 0) && (!topic || paper.topics.includes(topic)) && (!since || paper.date >= since) && (paper.title + paper.authors + paper.abstract).toLowerCase().includes(query));
   visible.sort((a,b) => {
+    if (mode === 'research') return (b.research_value||0)-(a.research_value||0) || b.score.lower-a.score.lower || b.id.localeCompare(a.id);
     if (mode === "votes") return (b.community_votes || 0) - (a.community_votes || 0) || b.date.localeCompare(a.date);
     if(mode === "date") return b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
     const value = paper => mode === "score" ? paper.score.lower : (paper.metrics[mode] ?? -1);
@@ -102,7 +103,7 @@ function render() {
     const title = element("h2");
     title.append(link(paper.title, "#paper=" + encodeURIComponent(paper.id)));
     body.append(link(paper.note ? '阅读中文解读 →' : '查看摘要 · 待解读', '#paper='+encodeURIComponent(paper.id)));
-    body.append(element('p',(paper.relevance?.score===3?'高相关 · ':'中相关 · ')+(paper.relevance?.reason || ''),'meta'));
+    body.append(element('p',(paper.estimated_value ? '高相关 · ' : '研究匹配度 '+paper.research_value+'/100 · ')+(paper.relevance?.reason || ''),'meta'));
     body.append(element("span", paper.topics.join(" · "), "tags"), title, element("p", paper.authors, "meta"), element("p", paper.date_label + " " + paper.date, "meta"), element("p", paper.note?.summary || paper.abstract.slice(0,260), "abstract"), resources(paper));
     const score = element("div", undefined, "score");
     score.append(element("strong", paper.score.coverage ? paper.score.lower + "–" + paper.score.upper : "待采集"), element("span", "关注度 · 覆盖 " + paper.score.coverage + "%"));
