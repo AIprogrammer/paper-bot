@@ -1,5 +1,6 @@
 """Independent, standard-library paper collection and static publication pipeline."""
 import argparse
+import billing
 import datetime as dt
 import fcntl
 import hashlib
@@ -45,7 +46,7 @@ def fetch(url, payload=None, headers=None):
             with opener.open(request, timeout=90) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
-            if error.code not in (429, 500, 502, 503, 504) or attempt == 2:
+            if payload is not None or error.code not in (429, 500, 502, 503, 504) or attempt == 2:
                 raise RuntimeError("Source returned HTTP %s" % error.code) from None
             time.sleep(3 * (attempt + 1))
     raise RuntimeError("Source unavailable")
@@ -92,7 +93,7 @@ def collect():
         })
         save(path, record)
         count += 1
-    save(ROOT / "data/status.json", {"collected_at": dt.datetime.now(dt.timezone.utc).isoformat(), "matched": count, "coverage": "北京时间当天 RSS 首发公告（new/v1），不含修订或跨列", "feed_date":feed_stamp,'release_date':feed_day,'release_ready':feed_day==today(),'eligible_ids':count})
+    save(ROOT / "data/status.json", {"collected_at": dt.datetime.now(dt.timezone.utc).isoformat(), "matched": count, "coverage": "北京时间当天 RSS 首发公告（new/v1），不含修订或跨列", "feed_date":feed_stamp,'release_date':feed_day,'release_ready':feed_day==today() and count>0,'eligible_ids':count})
     return count
 
 
@@ -119,9 +120,9 @@ class TextReader(HTMLParser):
 
 def analyze(paper):
     key = os.environ.get("OPENAI_API_KEY")
-    model = os.environ.get("OPENAI_MODEL")
-    if not key or not model:
-        raise RuntimeError("Set OPENAI_API_KEY and OPENAI_MODEL in the private server environment")
+    model = CONFIG["relevance_model"]
+    if not key:
+        raise RuntimeError("Set OPENAI_API_KEY in the private server environment")
     source_url = "https://arxiv.org/html/" + paper["id"] + paper.get('version', 'v1')
     source = fetch(source_url).decode()
     resources = ResourceReader(source_url)
@@ -132,7 +133,7 @@ def analyze(paper):
     full_text = " ".join(reader.parts)
     if len(full_text) < 1500:
         raise RuntimeError('Full text too short; reading remains pending')
-    text = full_text[:CONFIG["max_source_characters"]]
+    text = full_text[:CONFIG["max_source_characters"]].encode()[:180000].decode("utf-8","ignore")
     instructions = PROMPT.format(focus=CONFIG['research_focus'])
     digest = hashlib.sha256((model + source_url + text + instructions).encode()).hexdigest()
     cache = ROOT / "cache" / (digest + ".json")
@@ -146,7 +147,7 @@ def analyze(paper):
         "input": '标题：' + paper['title'] + '\n版本：' + paper.get('version','未知') + '\n全文是否截断：' + str(len(full_text)>len(text)) + '\n' + text,
         "text": {"format": {"type": "json_schema", "name": "paper_reading", "strict": True, "schema": schema}},
     }
-    response = json.loads(fetch("https://api.openai.com/v1/responses", json.dumps(payload).encode(), {"Authorization": "Bearer " + key, "Content-Type": "application/json"}))
+    response = billing.request(ROOT, CONFIG, save, fetch, key, payload, 'reading')
     if response.get("status") != "completed":
         raise RuntimeError("Model response incomplete; paper remains pending")
     output = "".join(content.get("text", "") for item in response.get("output", []) for content in item.get("content", []) if content.get("type") == "output_text")
@@ -213,9 +214,6 @@ def reading_plan(records, ledger, day, model, limit):
         candidates = [p for p in admitted(records, model) if readable(p, day)
                       and not (p.get('catchup') and p.get('note')) and research_value(p)>=45]
         candidates.sort(key=lambda p: (eligible(p, day), rank_key(p)), reverse=True)
-        # Up to five strong matches, then expand only for outstanding papers.
-        candidates = [p for i,p in enumerate(candidates)
-                      if i < 5 or research_value(p)>=55 or 'research_value' not in p['relevance']]
         ledger = {'date': day, 'selected_ids': [p['id'] for p in candidates[:cap]],
                   'attempted_ids': []}
     # Include readings created before this policy, even if outside the new top ten.
@@ -238,11 +236,10 @@ def build():
     papers = []
     records = []
     daily_candidates=screened_today=0
-    model=os.environ.get('OPENAI_MODEL',CONFIG['relevance_model'])
+    model=CONFIG['relevance_model']
     for path in sorted((ROOT / "data/papers").glob("*.json")):
         record = json.loads(path.read_text())
         # Explicit public fields prevent private runtime settings reaching the site.
-        model=os.environ.get('OPENAI_MODEL',CONFIG['relevance_model'])
         if eligible(record):
             daily_candidates+=1
             screened_today+=int(relevance_current(record,model))
@@ -337,7 +334,7 @@ def main():
             ledger_path = ROOT / 'state/daily-readings.json'
             ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {}
             ledger, pending, used = reading_plan(records, ledger, today(),
-                os.environ.get('OPENAI_MODEL', CONFIG['relevance_model']), args.limit)
+                CONFIG['relevance_model'], args.limit)
             # Wait for a nonempty screened candidate set before freezing today's list.
             if ledger['selected_ids']:
                 save(ledger_path, ledger)

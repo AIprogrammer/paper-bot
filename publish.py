@@ -25,7 +25,9 @@ def publish(dry_run=False):
     # Suppress commits when only build timestamps changed.
     data=json.loads((dist/'papers.json').read_text())
     data.pop('built_at',None)
-    data.pop('status',None)
+    # The public progress counter can change without a new admitted paper.
+    status=data.get('status') or {}
+    data['status']={k:status.get(k) for k in ('release_date','today_candidates','screened_today')}
     digest=hashlib.sha256(json.dumps(data,sort_keys=True).encode())
     for name in required:
         if name=='papers.json': continue

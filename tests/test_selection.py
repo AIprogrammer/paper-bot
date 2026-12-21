@@ -25,7 +25,7 @@ class SelectionTests(unittest.TestCase):
         rows[0]['relevance']['research_value']=80
         plan=reading_plan(rows,{},DAY,'model',10)[1]
         self.assertEqual(plan[0],rows[0]['id'])
-        self.assertEqual(len(plan),5)
+        self.assertEqual(len(plan),10)
         self.assertEqual(reading_plan([row(1,30),row(2,99,1)],{},DAY,'model',10)[1],[])
 
     def test_validated_research_value(self, _):

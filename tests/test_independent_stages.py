@@ -23,7 +23,7 @@ class IndependentStages(unittest.TestCase):
         if name in self.failed:
             raise OSError('unreachable')
         if name == 'collect':
-            save(self.root/'data/status.json', {'release_date':today(), 'release_ready':True})
+            save(self.root/'data/status.json', {'release_date':today(), 'release_ready':True, 'matched':1})
 
     def cycle(self, offline=False):
         with patch.object(scheduled,'ROOT',self.root), patch.dict(os.environ, PAPERBOT_PUBLISH='1'), \
@@ -53,6 +53,11 @@ class IndependentStages(unittest.TestCase):
         self.assertEqual(self.result['stages']['publish'],'OSError')
         self.failed.clear()
         self.assertTrue(self.cycle())
+
+    def test_empty_cache_is_retried(self):
+        save(self.root/'data/status.json',dict(release_date=today(),release_ready=True,matched=0))
+        self.assertTrue(self.cycle())
+        self.assertIn('collect',self.calls)
 
     def test_rss_rollover(self):
         p = dict(release_date='2026-12-11',version='v1',announcement_type='new')

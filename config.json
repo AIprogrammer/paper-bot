@@ -4,6 +4,7 @@
   "max_candidates": 1500,
   "relevance_model": "gpt-6.1-terra",
   "max_screenings": 300,
+  "monthly_budget_usd": 25,
   "screening_batch_size": 20,
   "max_readings": 10,
   "max_source_characters": 90000,

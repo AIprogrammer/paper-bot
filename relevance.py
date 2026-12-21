@@ -1,6 +1,7 @@
 """Title/abstract semantic screening; unknown results never pass as relevant."""
 import datetime as dt
 import hashlib
+import billing
 import json
 import os
 from email.utils import parsedate_to_datetime
@@ -52,7 +53,7 @@ def validate(rows,papers):
         if r['score']==3 and not r['topics']: raise RuntimeError('High relevance requires a supported topic')
     return rows
 
-def screen_batch(papers,fetch,save,root,model):
+def screen_batch(papers,fetch,save,root,model,config,day,used):
     key=os.environ.get('OPENAI_API_KEY')
     if not key: raise RuntimeError('OPENAI_API_KEY is required for semantic screening')
     batch_hash=hashlib.sha256(''.join(fingerprint(p,model) for p in papers).encode()).hexdigest()
@@ -61,7 +62,7 @@ def screen_batch(papers,fetch,save,root,model):
     properties={'research_value':{'type':'integer','minimum':0,'maximum':100},'id':{'type':'string'},'score':{'type':'integer','minimum':0,'maximum':3},'reason':{'type':'string'},'topics':{'type':'array','items':{'type':'string','enum':TOPICS}}}
     schema={'type':'object','properties':{'papers':{'type':'array','items':{'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}}},'required':['papers'],'additionalProperties':False}
     payload={'model':model,'store':False,'max_output_tokens':7000,'instructions':PROMPT,'input':json.dumps([{'id':p['id'],'title':p['title'],'abstract':p['abstract']} for p in papers],ensure_ascii=False),'text':{'format':{'type':'json_schema','name':'paper_relevance','strict':True,'schema':schema}}}
-    response=json.loads(fetch('https://api.openai.com/v1/responses',json.dumps(payload).encode(),{'Authorization':'Bearer '+key,'Content-Type':'application/json'}))
+    response=billing.request(root,config,save,fetch,key,payload,'screen',(day,used,len(papers)))
     if response.get('status')!='completed': raise RuntimeError('Screening response incomplete')
     output=''.join(c.get('text','') for i in response.get('output',[]) for c in i.get('content',[]) if c.get('type')=='output_text')
     rows=validate(json.loads(output)['papers'],papers)
@@ -69,7 +70,7 @@ def screen_batch(papers,fetch,save,root,model):
     return rows
 
 def screen_all(root,config,fetch,save):
-    model=os.environ.get('OPENAI_MODEL',config['relevance_model'])
+    model=config['relevance_model']
     records=[(p,json.loads(p.read_text())) for p in (root/'data/papers').glob('*.json')]
     pending=[pair for pair in records if readable(pair[1]) and not current(pair[1],model)]
     pending.sort(key=lambda pair:(eligible(pair[1]),latest_key(pair[1])),reverse=True)
@@ -81,13 +82,22 @@ def screen_all(root,config,fetch,save):
             if dt.datetime.fromisoformat(result['screened_at']).astimezone(dt.timezone(dt.timedelta(hours=8))).date()==today:
                 used_today+=1
         except (KeyError,ValueError): pass
+    used_today=billing.screen_count(root,today.isoformat(),used_today)
     available=max(0,config['max_screenings']-used_today)
     fresh=[pair for pair in pending if eligible(pair[1])]
     recovered=[pair for pair in pending if not eligible(pair[1])]
+    # Prefer dated gaps, but allow older API-only submissions to progress.
+    recovered.sort(key=lambda pair: (pair[1].get('release_date') or '9999',
+                                     pair[1].get('published_at') or '',pair[1]['id']))
     # Reserve part of screening capacity so busy RSS days cannot starve recovery.
     recovery_slots=min(len(recovered),max(1,available//5)) if available else 0
     selected=fresh[:available-recovery_slots]
-    selected+=recovered[:available-len(selected)]
+    spare=available-len(selected)
+    undated=[pair for pair in recovered if not pair[1].get('release_date')]
+    dated=[pair for pair in recovered if pair[1].get('release_date')]
+    reserve=min(len(undated),spare//5)
+    selected+=dated[:spare-reserve]
+    selected+=undated[:available-len(selected)]
     completed=failed=0
     for offset in range(0,len(selected),config['screening_batch_size']):
         if dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()!=today:
@@ -95,7 +105,7 @@ def screen_all(root,config,fetch,save):
             break
         batch=selected[offset:offset+config['screening_batch_size']]
         try:
-            rows=screen_batch([p for _,p in batch],fetch,save,root,model)
+            rows=screen_batch([p for _,p in batch],fetch,save,root,model,config,today.isoformat(),used_today+completed)
             results={r['id']:r for r in rows}
             for path,p in batch:
                 result=results[p['id']]

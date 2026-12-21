@@ -11,7 +11,7 @@ import sys
 from paperbot import ROOT, CONFIG, fetch, save
 from research import TZ
 from releases import today
-POLICY='independent-stages-v2'
+POLICY='independent-stages-v3'
 
 def successful_day(state):
     return state.get('last_success_date') if state.get('release_policy')==POLICY and state.get('status')=='complete' else None
@@ -40,15 +40,18 @@ def run_stages(state, result, run):
         return stages[name] == 'ok'
 
     published = result['publication_enabled'] = os.getenv('PAPERBOT_PUBLISH') == '1'
-    if load(ROOT/'data/status.json').get('release_date') != today():
+    def usable(feed):
+        return (feed.get('release_date') == today() and feed.get('release_ready')
+                and feed.get('matched',0)>0)
+    if not usable(load(ROOT/'data/status.json')):
         stage('rss', lambda: run('collect'))
     else:
         stages['rss'] = 'cached'
     collection = load(ROOT/'data/status.json')
-    ready = collection.get('release_date') == today() and collection.get('release_ready')
+    ready = usable(collection)
     stage('recovery', lambda: run('recover'))
     now = dt.datetime.now(TZ)
-    if ready or now.weekday() >= 5 or now.hour >= 18:
+    if ready or now.weekday() >= 5:
         if stage('openai', network_ready):
             stage('analysis', lambda: run('analyze'))
     else:
